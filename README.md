@@ -230,6 +230,17 @@ Claude Desktop, ...) builds it from your natural-language request using the
 tool descriptions and `list_parameters()` as a guide, the same way it would
 construct arguments for any other MCP tool.
 
+### Companion skill
+
+[`skill/serum-sound-design/SKILL.md`](skill/serum-sound-design/SKILL.md) is
+an agent skill that teaches the calling model how to use these tools well:
+studying reference presets first, layering, modulation, macros and loudness.
+It's free on Agensi as
+[Serum Sound Design](https://agensi.io/skills/serum-sound-design-serum-mcp),
+or you can copy the folder into your agent's skills directory (for example
+`~/.claude/skills/` for Claude Code). The skill only guides the agent. You
+still need this server installed.
+
 ## How it works
 
 ```
