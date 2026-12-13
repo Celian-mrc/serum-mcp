@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 
 import pytest
@@ -779,6 +780,49 @@ def test_second_warp_lane_round_trips(init_data):
     assert extracted.oscillators[0].warp_mode2 == "filter_lpf"
     assert extracted.oscillators[0].warp_amount2 == 0.56
     assert extracted.oscillators[1].warp_mode2 is None
+
+
+def test_oscillator_phase_controls_written_only_when_set_and_round_trip(init_data):
+    """kParamRandomPhase/kParamInitialPhase: absent means Serum's own
+    default, which RANDOMIZES the start phase (measured 2026-12-13: two
+    same-pitch layers varied up to 9 dB note to note) -- so unset must stay
+    absent (not be written as 0.0), and an explicit 0.0 must be written."""
+    spec = PresetSpec(
+        name="X",
+        description="",
+        oscillators=[
+            OscillatorSpec(enabled=True, random_phase=0.0, initial_phase=0.0),
+            OscillatorSpec(enabled=True, random_phase=0.0, initial_phase=90.0),
+            OscillatorSpec(enabled=True),  # untouched: Serum's own default
+        ],
+    )
+    data = apply_spec(init_data, spec)
+
+    pp = [data[f"Oscillator{i}"][f"WTOsc{i}"]["plainParams"] for i in range(3)]
+    assert pp[0]["kParamRandomPhase"] == 0.0
+    assert pp[0]["kParamInitialPhase"] == 0.0
+    assert pp[1]["kParamInitialPhase"] == 90.0
+    assert "kParamRandomPhase" not in pp[2]
+    assert "kParamInitialPhase" not in pp[2]
+    assert scan_wire_types(data) == []
+
+    extracted = extract_spec(data)
+    assert extracted.oscillators[0].random_phase == 0.0
+    assert extracted.oscillators[0].initial_phase == 0.0
+    assert extracted.oscillators[1].initial_phase == 90.0
+    assert extracted.oscillators[2].random_phase is None
+    assert extracted.oscillators[2].initial_phase is None
+
+
+def test_oscillator_phase_preserved_when_edit_leaves_it_unset(init_data):
+    """A real preset's stored phase (e.g. Serum-saved RAND=0) must survive
+    an edit that doesn't mention it -- unset never deletes it."""
+    data = copy.deepcopy(init_data)
+    data["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamRandomPhase": 0.0}
+    data = apply_spec(
+        data, PresetSpec(name="X", description="", oscillators=[OscillatorSpec(enabled=True)])
+    )
+    assert data["Oscillator0"]["WTOsc0"]["plainParams"]["kParamRandomPhase"] == 0.0
 
 
 def test_warp_var2_round_trips_and_is_a_mod_destination(init_data):
@@ -2077,10 +2121,115 @@ def test_arp_pattern_writes_real_note_list(init_data):
     assert by_offset[3]["timeStamp"] == pytest.approx(0.25)
     assert by_offset[3]["length"] == pytest.approx(0.25)
     assert by_offset[7]["length"] == pytest.approx(0.25)
-    # regionEndBeats deliberately NOT written -- found live, a real
+    # A pattern that fits in one bar still omits regionEndBeats -- a real
     # confirmed-working Factory preset's ArpClip0 (ARP - Acid101) omits it.
     assert "regionEndBeats" not in data["ArpClip0"]["clip"]
     assert scan_wire_types(data) == []
+
+
+def _pattern_arp(*offsets: int, **kwargs) -> ArpSpec:
+    return ArpSpec(
+        shape="pattern",
+        pattern=[ArpPatternNoteSpec(step=i, note_offset=o) for i, o in enumerate(offsets)],
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    ("offsets", "expected"),
+    [
+        ((0, 3, 7, 10), 12.0),  # within the octave: unchanged from the old fixed default
+        ((0, 7, 12), 12.0),  # +12 itself plays exactly at W=12 (measured)
+        ((0, 7, 12, 15), 15.0),  # the With That riff: W=12 played +15 as +2
+        ((0, -5, -13), 13.0),  # negative offsets fold the same way (-13 played +0 at W=12)
+        ((0, 12, 23), 23.0),  # +23 is the highest playable step (measured)
+        ((0, -24, 12), 24.0),  # -24 plays exactly at W=24 (measured)
+    ],
+)
+def test_arp_pattern_wrap_range_covers_widest_offset(init_data, offsets, expected):
+    """Measured through real Serum 2026-12-13: with kParamWrapRange W a
+    pattern note_offset in [-W, +W] plays exactly, anything outside folds
+    back -- the old fixed 12.0 silently played wrong notes above +12."""
+    spec = PresetSpec(name="X", description="", arp=_pattern_arp(*offsets))
+    data = apply_spec(init_data, spec)
+    assert data["ArpClip0"]["plainParams"]["kParamWrapRange"] == expected
+    assert scan_wire_types(data) == []
+
+
+def test_arp_pattern_explicit_wrap_range_is_kept(init_data):
+    """An explicit wrap_range is a deliberate fold, never overridden -- and
+    it's what a re-extracted preset carries through edit_preset."""
+    spec = PresetSpec(name="X", description="", arp=_pattern_arp(0, 7, 15, wrap_range=12.0))
+    data = apply_spec(init_data, spec)
+    assert data["ArpClip0"]["plainParams"]["kParamWrapRange"] == 12.0
+    assert extract_spec(data).arp.wrap_range == 12.0
+
+
+@pytest.mark.parametrize("bad", [24, 30, -25])
+def test_arp_pattern_offset_outside_playable_range_rejected(init_data, bad):
+    """Measured: a +24 step plays +23 even at W=24 (clamped), and nothing
+    beyond -24 can be reached -- the step would silently play another note,
+    so fail loudly instead."""
+    spec = PresetSpec(name="X", description="", arp=_pattern_arp(0, 12, bad))
+    with pytest.raises(ValueError, match=re.escape(f"note_offset {bad:+d}")):
+        apply_spec(init_data, spec)
+
+
+def test_arp_non_pattern_shape_still_omits_wrap_range(init_data):
+    spec = PresetSpec(name="X", description="", arp=ArpSpec(shape="up_down"))
+    data = apply_spec(init_data, spec)
+    assert "kParamWrapRange" not in data["ArpClip0"]["plainParams"]
+
+
+def test_arp_pattern_longer_than_a_bar_writes_its_loop_length(init_data):
+    """Measured through real Serum 2026-12-13: without regionEndBeats a
+    Pattern clip loops after one bar -- a 12-step pattern of 8ths restarted
+    at step 8; with regionEndBeats=6.0 all 12 steps played."""
+    spec = PresetSpec(
+        name="X", description="", arp=_pattern_arp(*range(12), pattern_step_beats=0.5)
+    )
+    data = apply_spec(init_data, spec)
+    assert data["ArpClip0"]["clip"]["regionEndBeats"] == 6.0
+    assert scan_wire_types(data) == []
+
+
+def test_arp_pattern_of_exactly_one_bar_still_omits_loop_length(init_data):
+    """16 sixteenths = 4 beats = Serum's own loop: the verified-working path
+    (every riff generated so far) must stay byte-for-byte unchanged."""
+    spec = PresetSpec(name="X", description="", arp=_pattern_arp(*([0, 7] * 8)))
+    data = apply_spec(init_data, spec)
+    assert "regionEndBeats" not in data["ArpClip0"]["clip"]
+
+
+def test_arp_pattern_explicit_loop_length_written(init_data):
+    """Trailing rests / a loop shorter than the notes need an explicit value
+    -- real Factory Pattern clips use 2.0, 4.5 and 16.0."""
+    spec = PresetSpec(name="X", description="", arp=_pattern_arp(0, 3, 7, pattern_length_beats=8.0))
+    data = apply_spec(init_data, spec)
+    assert data["ArpClip0"]["clip"]["regionEndBeats"] == 8.0
+    assert extract_spec(data).arp.pattern_length_beats == 8.0
+
+
+def test_arp_pattern_real_loop_length_survives_an_edit(init_data):
+    """A real preset's regionEndBeats used to be dropped on any edit (the
+    clip is rebuilt from the spec) -- it must round-trip now."""
+    data = copy.deepcopy(init_data)
+    data["Arp0"] = {"plainParams": {"kParamEnabled": True}}
+    data["ArpClip0"] = {
+        "plainParams": {"kParamShape": "Pattern", "kParamRate": 0.5},
+        "clip": {
+            "notes": [
+                {"noteNum": 0, "timeStamp": 0.0, "length": 0.25},
+                {"noteNum": 7, "timeStamp": 0.5, "length": 0.25},
+            ],
+            "regionEndBeats": 2.0,
+        },
+    }
+    extracted = extract_spec(data)
+    assert extracted.arp.pattern_length_beats == 2.0
+    extracted.global_.master_volume = 0.6
+    new_data = apply_spec(data, extracted)
+    assert new_data["ArpClip0"]["clip"]["regionEndBeats"] == 2.0
 
 
 def test_arp_pattern_requires_pattern_notes(init_data):

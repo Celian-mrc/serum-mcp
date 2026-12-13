@@ -565,22 +565,30 @@ _DEFAULT_ARP_NOTE_ATTRIBUTES: tuple[float, ...] = (
 )
 
 
+# Serum's own loop length for a Pattern clip with no regionEndBeats (one bar).
+_SERUM_DEFAULT_PATTERN_LOOP_BEATS = 4.0
+
+
 def _build_arp_clip(arp: ArpSpec) -> dict[str, Any]:
     """Build the ``ArpClip0.clip`` dict for ``shape='pattern'``: a real
     note list on a quantized step grid (see ``ArpPatternNoteSpec`` -- the
     real format supports free timestamps, this project only generates a
     grid-quantized subset of it).
 
-    Deliberately does NOT write ``regionEndBeats``, despite it being
-    present in 81% of real Pattern clips surveyed -- found live: a real,
-    directly-confirmed-working Factory preset's ArpClip0 (ARP - Acid101)
-    omits it entirely, and a generated preset that included it (computed
-    as the pattern's own last note-end time) failed to arpeggiate at all
-    in real Serum, while an otherwise-identical preset with that same real
-    ArpClip0 grafted in worked. Not fully isolated from the kParamDotted/
-    kParamTriplets fix made at the same time (see apply_spec), but omitting
-    it matches the one directly-verified-working example, so there's no
-    reason to keep it as an unverified guess."""
+    ``regionEndBeats`` (the loop length) is written only when needed: an
+    explicit ``arp.pattern_length_beats``, or -- when that's unset -- the
+    last note's end if the pattern runs past beat 4. Without the key Serum
+    loops the clip after one bar (measured 2026-12-13 by rendering through
+    real Serum: a 12-step pattern of 8ths restarted at step 8; with
+    regionEndBeats=6.0 all 12 steps played). Confirmed live in real Serum 2
+    the same day: a generated 2-bar riff (auto 8.0) played both bars, and an
+    explicit 8.0 after 6 beats of notes left the intended 2-beat gap. Patterns that fit in one bar
+    still omit it, as before: an earlier generated preset that wrote it
+    failed to arpeggiate in real Serum, while a real working Factory preset
+    (ARP - Acid101) omits it -- that failure was never isolated from the
+    kParamDotted/kParamTriplets fix made at the same time (see apply_spec),
+    and 12/15 real Factory Pattern clips do carry the key (values 2.0, 4.5,
+    16.0), so it's only kept off where omitting it is known to work."""
     notes = []
     for note in arp.pattern:
         time_stamp = note.step * arp.pattern_step_beats
@@ -596,7 +604,47 @@ def _build_arp_clip(arp: ArpSpec) -> dict[str, Any]:
             }
         )
     notes.sort(key=lambda n: n["timeStamp"])
-    return {"notes": notes}
+    clip: dict[str, Any] = {"notes": notes}
+    region_end = arp.pattern_length_beats
+    if region_end is None:
+        last_end = max(n["timeStamp"] + n["length"] for n in notes)
+        if last_end > _SERUM_DEFAULT_PATTERN_LOOP_BEATS:
+            region_end = last_end
+    if region_end is not None:
+        clip["regionEndBeats"] = float(region_end)
+    return clip
+
+
+_PATTERN_WRAP_FLOOR = 12.0
+# Playable Pattern note_offset range, measured: -24 plays with wrap 24, but
+# +24 and above are clamped to +23 whatever the wrap range.
+_PATTERN_OFFSET_MIN = -24
+_PATTERN_OFFSET_MAX = 23
+
+
+def _pattern_wrap_range(arp: ArpSpec) -> float:
+    """Default ``kParamWrapRange`` for a Pattern-mode arp with no explicit
+    ``wrap_range``: the smallest value that plays every step as written.
+
+    Measured 2026-12-13 by rendering through real Serum and reading the
+    pitch of each step: with wrap range W, a note_offset in [-W, +W] plays
+    exactly and anything outside folds back (W=12: +13 -> +0, +15 -> +2,
+    -13 -> +0). Independently of W, offsets above +23 are clamped to +23
+    (a +24 step played +23 even at W=24, while -24 played exactly). The old
+    fixed 12.0 therefore silently played wrong notes for any riff reaching
+    above the octave. 12.0 stays the floor so patterns within an octave are
+    written exactly as before."""
+    offsets = [note.note_offset for note in arp.pattern]
+    out_of_range = [o for o in offsets if not _PATTERN_OFFSET_MIN <= o <= _PATTERN_OFFSET_MAX]
+    if out_of_range:
+        raise ValueError(
+            f"arp.pattern has note_offset {out_of_range[0]:+d}, but Serum only plays Pattern "
+            f"notes from {_PATTERN_OFFSET_MIN:+d} to {_PATTERN_OFFSET_MAX:+d} semitones around "
+            "the held note (measured: higher steps are clamped to +23, wider ones fold back), "
+            "so that step would play a different note. Move it by an octave, or set "
+            "arp.wrap_range explicitly if the folding is intended."
+        )
+    return max(_PATTERN_WRAP_FLOOR, float(max(abs(o) for o in offsets)))
 
 
 def _build_lfo_curve_data(curve: list[LfoCurvePointSpec], *, lfo_index: int) -> dict[str, Any]:
@@ -1266,6 +1314,12 @@ def _merge_spec(
                     wtosc_params["kParamXfadeMode"] = 1.0
                 if osc.warp_var2 is not None:
                     wtosc_params["kParamWarpVar2"] = osc.warp_var2
+                # Unset means "leave Serum's own default", which randomizes
+                # the start phase -- see OscillatorSpec.random_phase.
+                if osc.random_phase is not None:
+                    wtosc_params["kParamRandomPhase"] = osc.random_phase
+                if osc.initial_phase is not None:
+                    wtosc_params["kParamInitialPhase"] = osc.initial_phase
                 validate_params(f"WTOsc{i}", wtosc_params, schema.WTOSC_PARAMS, allow_unknown=True)
         elif i == _NOISE_SLOT:
             noise_params = _plain_params(osc_container, f"NoiseOsc{i}")
@@ -1629,7 +1683,9 @@ def _merge_spec(
             clip_params["kParamNoteRetrig"] = (
                 arp.note_retrig if arp.note_retrig is not None else True
             )
-            clip_params["kParamWrapRange"] = arp.wrap_range if arp.wrap_range is not None else 12.0
+            clip_params["kParamWrapRange"] = (
+                arp.wrap_range if arp.wrap_range is not None else _pattern_wrap_range(arp)
+            )
             clip_params["kParamWrapTranspose"] = True
         else:
             clip_params["kParamShape"] = _resolve_arp_shape(arp.shape)

@@ -489,6 +489,30 @@ class OscillatorSpec(BaseModel):
         "a mod-matrix destination target, not independently understood); leave unset "
         "unless specifically matching a real reference preset's value for this field.",
     )
+    random_phase: float | None = Field(
+        None,
+        ge=0.0,
+        le=100.0,
+        description="wavetable engine, slots 0-2 only: % of random start phase per note "
+        "(Serum's RAND knob). Unset = Serum's own default, which IS randomized -- measured "
+        "2026-12-13: a bar table layered with a pure-sine resonator at the same pitch came "
+        "out up to 9 dB louder or quieter on every note, because the two layers' shared "
+        "fundamental cancelled or reinforced at random; 0.0 on BOTH oscillators made every "
+        "note identical (0.0 on only one did not help). Set 0.0 on every layer that "
+        "doubles another layer's dominant partial at the same pitch (resonator/body/sub "
+        "reinforcement, phase-aligned stacks); leave unset for detuned pairs and rich "
+        "spectra, where the random phase averages out (measured: 0.0 dB spread). Real "
+        "corpus: written on ~23% of wavetable oscillators, 0.0 in ~82% of those.",
+    )
+    initial_phase: float | None = Field(
+        None,
+        ge=0.0,
+        le=360.0,
+        description="wavetable engine, slots 0-2 only: start phase in degrees (Serum's "
+        "PHASE knob); only fully deterministic together with random_phase=0. Unset = "
+        "Serum's own default, which is NOT 0 (an explicit 0.0 measurably changes the "
+        "result). Real corpus: 0.0 is the most common explicit value.",
+    )
     noise_type: str = Field(
         "White", description="slot 3 (Noise) only, one of: White, Pink, Brown, Geiger"
     )
@@ -1351,6 +1375,20 @@ class ArpSpec(BaseModel):
         "(16th notes, the default) matches the most common real value, but the real "
         "format allows any grid; use 0.5 for 8th notes, 1.0 for quarter notes, etc.",
     )
+    pattern_length_beats: float | None = Field(
+        None,
+        gt=0.0,
+        le=64.0,
+        description="loop length of `pattern` in beats (Serum's clip regionEndBeats), "
+        "shape='pattern' only. Leave unset: this project then writes the last note's end "
+        "when the pattern runs past beat 4, and omits it otherwise -- without it Serum "
+        "loops the clip after ONE BAR (4 beats; measured 2026-12-13: a 12-step pattern of "
+        "8ths restarted at step 8; fix confirmed live in real Serum 2 the same day). Set "
+        "it for a loop that doesn't end on the last note: "
+        "trailing rests (e.g. 8.0 for a two-bar riff whose last step is silent) or a "
+        "shorter loop. Real Factory Pattern presets: present in 12/15, values 2.0 (9x), "
+        "4.5, 16.0 (2x), often longer than the last note.",
+    )
     chance: float | None = Field(
         None,
         ge=0.0,
@@ -1434,13 +1472,19 @@ class ArpSpec(BaseModel):
         None,
         ge=0.0,
         le=24.0,
-        description="semitone (approx.) range the note pattern wraps/folds within. For "
-        "shape='pattern' this project always writes 12.0 unless explicitly overridden "
-        "here; for every other shape it's unset (omitted) by default -- ~24% "
-        "real-corpus presence (real values observed: 1, 2, 12, 14), so it's a real, "
-        "independently-meaningful control outside Pattern mode too. Found live "
-        "2026-08-04: Galaxy's real value is 14.0 vs. this project's old Pattern-only "
-        "hardcoded 12.0, part of a real 'ARP range doesn't match' report.",
+        description="semitone range the note pattern wraps/folds within. Measured "
+        "2026-12-13 (rendered through real Serum, pitch per step): with value W, every "
+        "pattern note_offset in [-W, +W] plays exactly; anything outside folds back "
+        "(e.g. W=12: +13 plays +0, +15 plays +2, -13 plays +0); separately, anything "
+        "above +23 is clamped to +23 whatever W is, so the playable range is -24..+23. "
+        "For shape='pattern', leave unset: this project then writes max(12, widest "
+        "|note_offset|) so every step plays the note written, and raises if a "
+        "note_offset is outside -24..+23. Set it explicitly only to fold on purpose. "
+        "For every "
+        "other shape it's unset (omitted) by default -- ~24% real-corpus presence (real "
+        "values observed: 1, 2, 12, 14), so it's a real, independently-meaningful "
+        "control outside Pattern mode too. Found live 2026-08-04: Galaxy's real value "
+        "is 14.0, part of a real 'ARP range doesn't match' report.",
     )
     wrap_phantom_note: float | None = Field(
         None,

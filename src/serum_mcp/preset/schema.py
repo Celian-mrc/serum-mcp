@@ -325,6 +325,10 @@ WTOSC_PARAMS: dict[str, ParamDef] = {
         min=0.0,
         max=360.0,
         unit="degrees",
+        notes="'default' here is NOT what Serum does when the key is absent: an explicit "
+        "0.0 measurably changed a render vs. absent (2026-12-13). Most common explicit "
+        "real value: 0.0 (40/123 in a 600-preset Factory sample). See "
+        "OscillatorSpec.initial_phase.",
     ),
     "kParamRandomPhase": ParamDef(
         "kParamRandomPhase",
@@ -333,6 +337,11 @@ WTOSC_PARAMS: dict[str, ParamDef] = {
         min=0.0,
         max=100.0,
         unit="%",
+        notes="'default' here is NOT what Serum does when the key is absent: absent "
+        "randomizes the start phase per note (measured 2026-12-13 -- two same-pitch layers "
+        "varied up to 9 dB note to note; explicit 0.0 on both made them identical). Real "
+        "content: present on 223/981 WTOsc blocks in a 600-preset Factory sample, 0.0 in "
+        "183 of them. See OscillatorSpec.random_phase.",
     ),
     # A SECOND, independent warp lane -- found live 2026-07-29 diagnosing why
     # a recreated preset ("Galaxy") kept sounding harsh/"8-bit" despite
@@ -5240,7 +5249,12 @@ ARPCLIP_PARAMS["kParamWrapRange"] = ParamDef(
     "alongside. Also independently real and settable OUTSIDE Pattern mode (23.9% "
     "real-corpus presence across all arp-enabled presets, found 2026-08-04 "
     "diagnosing a real 'ARP range doesn't match' report -- Galaxy's actual value is "
-    "14.0) -- see ArpSpec.wrap_range.",
+    "14.0) -- see ArpSpec.wrap_range. UPDATE 2026-12-13, measured by rendering through "
+    "real Serum: with value W a Pattern note_offset in [-W, +W] plays exactly and "
+    "anything outside folds back (W=12: +13 -> +0, +15 -> +2); offsets above +23 are "
+    "clamped to +23 whatever W is (playable range -24..+23). The old fixed 12.0 "
+    "played wrong notes for riffs above the octave. Pattern mode now defaults to "
+    "max(12, widest |note_offset|) -- see mapping._pattern_wrap_range.",
 )
 ARPCLIP_PARAMS["kParamWrapTranspose"] = ParamDef(
     "kParamWrapTranspose",

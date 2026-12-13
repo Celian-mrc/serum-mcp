@@ -369,6 +369,15 @@ def extract_spec(data: dict[str, Any]) -> PresetSpec:
                 # kParamWarp2 -- same "check presence directly" reasoning.
                 if isinstance(wt_pp, dict) and "kParamWarpVar2" in wt_pp:
                     kwargs["warp_var2"] = wt_pp["kParamWarpVar2"]
+                # Absent is NOT the same as 0 for either phase control (Serum's
+                # own default randomizes the phase) -- presence check, never
+                # the ParamDef default.
+                for spec_key, param_key in (
+                    ("random_phase", "kParamRandomPhase"),
+                    ("initial_phase", "kParamInitialPhase"),
+                ):
+                    if isinstance(wt_pp, dict) and param_key in wt_pp:
+                        kwargs[spec_key] = wt_pp[param_key]
         elif i == 3:
             noise_pp = _sub_plain_params(container, f"NoiseOsc{i}")
             kwargs["noise_type"] = _resolve(noise_pp, "kParamNoiseType", schema.NOISEOSC_PARAMS)
@@ -706,11 +715,16 @@ def extract_spec(data: dict[str, Any]) -> PresetSpec:
         )
         pattern_notes: list[ArpPatternNoteSpec] = []
         pattern_step_beats = 0.25
+        pattern_length_beats = None
         if raw_shape == "Pattern":
             clip = (data.get("ArpClip0", {}) or {}).get("clip")
             inferred = _infer_arp_pattern(clip)
             if inferred is not None:
                 pattern_notes, pattern_step_beats = inferred
+                # Real loop length, carried through so an edit doesn't drop
+                # it (Serum loops after one bar without it).
+                if isinstance(clip, dict) and clip.get("regionEndBeats"):
+                    pattern_length_beats = float(clip["regionEndBeats"])
         arp_spec = ArpSpec(
             enabled=True,
             shape=_REVERSE_ARP_SHAPES.get(raw_shape, raw_shape),
@@ -726,6 +740,7 @@ def extract_spec(data: dict[str, Any]) -> PresetSpec:
             ),
             pattern=pattern_notes or None,
             pattern_step_beats=pattern_step_beats,
+            pattern_length_beats=pattern_length_beats,
             chance=clip_pp.get("kParamChance") if isinstance(clip_pp, dict) else None,
             offset=clip_pp.get("kParamOffset") if isinstance(clip_pp, dict) else None,
             transpose_range=(
