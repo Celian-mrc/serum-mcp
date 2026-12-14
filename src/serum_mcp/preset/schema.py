@@ -6224,16 +6224,116 @@ FX_PARAMS: dict[str, dict[str, ParamDef]] = {
         ),
         "kParamWet": ParamDef("kParamWet", "float", default=30.0, min=0.0, max=100.0, unit="%"),
     },
+    # Full key list from the plugin binary's own enum (kParamEnable=0, kParamWet,
+    # kParamSize, kParamDelay, kParamFreq, kParamFeedback, kParamFreqB, kParamWidth,
+    # kParamFreqC, kParamMode, kParamLevelOut, kParamVintageScale,
+    # kParamVintageScaleB, kParamPreDelay, kParamPreDelayBeatSync) and its reverb
+    # type enum (kPlate = 0, kHall, kVintage, kAbyss, kSpace). Meanings below were
+    # measured 2026-12-14 by rendering a dry blip into a 100%-wet reverb (RT60
+    # from the Schroeder curve, tail band levels, onset time).
     "FXReverb": {
         "kParamType": ParamDef(
             "kParamType",
             "enum",
-            default="kHall",
-            enum_values=("kAbyss", "kHall", "kSpace", "kVintage"),
+            default="kPlate",
+            enum_values=("kAbyss", "kHall", "kPlate", "kSpace", "kVintage"),
+            notes="ABSENT = kPlate (enum index 0): an absent type rendered identical to "
+            "an explicit kPlate, not to kHall as this schema used to claim. Plate decay "
+            "follows kParamSize (size 50 ~7 s RT60, 75 ~9.6 s), not kParamDelay. "
+            "Checked live in FL Studio 2026-12-14 (user, 100%-wet blip): Hall size 50 "
+            "good; Hall size 80 works but sounds grainy, like a very short flutter echo; "
+            "kSpace with Factory-median settings is very short and odd; kVintage with "
+            "only Feedback set sounds good. The headless render pipeline got three of "
+            "these wrong (it renders no tail for Hall >= 70, kSpace, and kVintage "
+            "without its scale pair) -- don't trust it for reverb type/size questions.",
         ),
         "kParamSize": ParamDef("kParamSize", "float", default=50.0, min=0.0, max=100.0, unit="%"),
         "kParamDelay": ParamDef(
-            "kParamDelay", "float", default=20.0, min=0.0, max=250.0, unit="ms"
+            "kParamDelay",
+            "float",
+            default=20.0,
+            min=0.0,
+            max=250.0,
+            unit="decay",
+            notes="DECAY, not pre-delay (this schema called it pre-delay ms until "
+            "2026-12-14). Hall at size 50: 0 ~2.0 s, 20 ~3.3 s, 50 ~6.0 s, 100 ~9.3 s "
+            "RT60. No effect on kPlate. The real pre-delay is kParamPreDelay.",
+        ),
+        "kParamPreDelay": ParamDef(
+            "kParamPreDelay",
+            "float",
+            default=0.0,
+            min=0.0,
+            max=2.5,
+            unit="s",
+            notes="Pre-delay in seconds (1.0 moved the reverb onset to 0.995 s). Real "
+            "presets: median ~0.011-0.018. A beat value when kParamPreDelayBeatSync is on.",
+        ),
+        "kParamPreDelayBeatSync": ParamDef("kParamPreDelayBeatSync", "bool", default=False),
+        "kParamFreq": ParamDef(
+            "kParamFreq",
+            "float",
+            default=0.0,
+            min=0.0,
+            max=100.0,
+            unit="%",
+            notes="Low cut on the reverb: 0 -> 50 -> 100 thinned the tail (RT60 3.4 -> "
+            "2.6 -> 2.1 s, level -37 -> -41 -> -52 dB). Real Hall median ~40.",
+        ),
+        "kParamFreqB": ParamDef(
+            "kParamFreqB",
+            "float",
+            default=0.0,
+            min=0.0,
+            max=100.0,
+            unit="%",
+            notes="Damping: higher = darker tail (>5 kHz band -59 -> -65 dB from 0 to "
+            "100). Real Hall median ~50.",
+        ),
+        "kParamFeedback": ParamDef(
+            "kParamFeedback",
+            "float",
+            default=0.0,
+            min=0.0,
+            max=100.0,
+            unit="%",
+            notes="No clear effect on Hall decay (RT60 3.4-4.0 s across 0-100); "
+            "type-specific. Present in ~40% of real reverbs.",
+        ),
+        "kParamFreqC": ParamDef(
+            "kParamFreqC",
+            "float",
+            default=0.0,
+            min=0.0,
+            max=100.0,
+            unit="%",
+            notes="No audible effect on Hall; set mostly with kVintage (median ~48).",
+        ),
+        "kParamMode": ParamDef(
+            "kParamMode",
+            "float",
+            default=0.0,
+            min=0.0,
+            max=100.0,
+            unit="%",
+            notes="No audible effect on Hall; set mostly with kVintage/kAbyss (median ~50).",
+        ),
+        "kParamVintageScale": ParamDef(
+            "kParamVintageScale",
+            "float",
+            default=0.0,
+            min=0.0,
+            max=100.0,
+            unit="%",
+            notes="Set with kVintage in 75 of 90 Factory/Unmute presets (median ~49, "
+            "ScaleB ~55). NOT required: kVintage without it sounded good live "
+            "(2026-12-14); only the headless render pipeline needs it to output a tail.",
+        ),
+        "kParamVintageScaleB": ParamDef(
+            "kParamVintageScaleB", "float", default=0.0, min=0.0, max=100.0, unit="%"
+        ),
+        "kParamLevelOut": ParamDef(
+            "kParamLevelOut", "float", default=0.5, min=0.0, max=1.0, unit="normalized"
         ),
         "kParamWidth": ParamDef(
             "kParamWidth", "float", default=100.0, min=0.0, max=100.0, unit="%"

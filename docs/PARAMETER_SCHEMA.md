@@ -560,6 +560,42 @@ matrix encodes *which rack* an FX unit lives in: `0-11` for rack 0 slots,
 `100-111` for rack 1, `200-211` for rack 2 (e.g. `FXComp` destinations
 `0, 1, ..., 9, 14` alongside `101, 102` and `205 `in our sample).
 
+**`FXReverb` decoded (2026-12-14).** Prompted by the user's report that
+generated presets "never have enough reverb". The plugin binary's own enum
+lists every key (`kParamEnable=0, kParamWet, kParamSize, kParamDelay,
+kParamFreq, kParamFeedback, kParamFreqB, kParamWidth, kParamFreqC,
+kParamMode, kParamLevelOut, kParamVintageScale, kParamVintageScaleB,
+kParamPreDelay, kParamPreDelayBeatSync`) and the type enum (`kPlate = 0,
+kHall, kVintage, kAbyss, kSpace`). This schema only had 5 of those keys,
+no `kPlate`, and two wrong claims. Meanings were then measured by rendering
+a dry saw blip into a 100%-wet reverb in the serum-verify pipeline (RT60
+from the Schroeder curve, tail band levels, reverb onset):
+
+| Key | Meaning | Evidence |
+|---|---|---|
+| `kParamType` | absent = **`kPlate`**, not `kHall` | absent and explicit `kPlate` rendered identically (RT60 7.06 s, onset 39 ms) |
+| `kParamDelay` | **decay**, not pre-delay | Hall size 50: 0 → 2.0 s, 20 → 3.3 s, 50 → 6.0 s, 100 → 9.3 s RT60; no effect on Plate |
+| `kParamPreDelay` | the real pre-delay, in **seconds** | 1.0 moved the onset to 0.995 s; real median ~0.011-0.018 |
+| `kParamFreq` | low cut on the tail | 0 → 50 → 100: level -37 → -41 → -52 dB, RT60 3.4 → 2.1 s |
+| `kParamFreqB` | damping (higher = darker) | >5 kHz band -59 → -65 dB from 0 to 100 |
+| `kParamSize` | size; drives Plate decay | Plate 50 → 7.1 s, 75 → 9.6 s RT60 |
+| `kParamFeedback`, `kParamFreqC`, `kParamMode` | no audible effect on Hall | type-specific (mostly set with `kVintage`) |
+| `kParamVintageScale`/`B` | Vintage-specific; set in 75 of 90 real Vintage reverbs | not required live (see below) |
+
+**Live check in FL Studio (user, 2026-12-14, 100%-wet blip):** Hall size 50
+good; Hall size 80 works but sounds grainy, like a very short flutter echo;
+`kSpace` with Factory-median settings is very short and odd; `kVintage` with
+only `kParamFeedback` set sounds good. The headless render pipeline had
+rendered NO tail for Hall >= 70, `kSpace` and Vintage-without-scale, so it
+is wrong on three of four cases: never use it to judge reverb type or size.
+Several Factory reverbs in `FXRack1`/`FXRack2` also rendered no tail there.
+
+What this explains: in a 20-preset audit of generated presets, 5 shipped
+their reverb at wet 0 (macro-only), and most others used a low static wet
+(12-25%) on a type or size that is either short/grainy (Space, Hall >= 70)
+or was never given its decay, low cut and damping. `server.py` now carries
+per-role reverb starting points.
+
 ### Arpeggiator (`Arp0` / `ArpClip0..11`)
 
 Previously explicitly out of scope (see the exclusions list in this file's

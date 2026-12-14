@@ -163,6 +163,54 @@ def test_fx_chain_round_trips_through_introspection(init_data):
     assert extracted.fx_chain[0].params["kParamSize"] == 60.0
 
 
+def test_reverb_full_param_set_is_written_and_round_trips(init_data):
+    """The reverb keys decoded 2026-12-14 (decay, real pre-delay, low cut, damping,
+    Vintage scale pair, plate type) must pass validation, reach plainParams, and
+    survive extract_spec -- the bool pre-delay sync as a CBOR-safe float."""
+    params = {
+        "kParamType": "kPlate",
+        "kParamSize": 55.0,
+        "kParamDelay": 30.0,
+        "kParamPreDelay": 0.02,
+        "kParamPreDelayBeatSync": True,
+        "kParamFreq": 30.0,
+        "kParamFreqB": 40.0,
+        "kParamFeedback": 19.0,
+        "kParamFreqC": 48.0,
+        "kParamMode": 49.0,
+        "kParamVintageScale": 50.0,
+        "kParamVintageScaleB": 55.0,
+        "kParamLevelOut": 0.5,
+        "kParamWidth": 90.0,
+    }
+    spec = PresetSpec(
+        name="X", description="", fx_chain=[FxUnitSpec(type="FXReverb", wet=35.0, params=params)]
+    )
+    data = apply_spec(init_data, spec)
+    written = data["FXRack0"]["FX"][0]["FXReverb"]["plainParams"]
+    assert written["kParamPreDelayBeatSync"] == 1.0
+    assert type(written["kParamPreDelayBeatSync"]) is float
+    for key, value in params.items():
+        if key != "kParamPreDelayBeatSync":
+            assert written[key] == value
+    extracted = extract_spec(data).fx_chain[0]
+    assert extracted.wet == 35.0
+    assert extracted.params["kParamDelay"] == 30.0
+    assert extracted.params["kParamType"] == "kPlate"
+
+
+@pytest.mark.parametrize(
+    ("key", "bad_value"),
+    [("kParamPreDelay", 3.0), ("kParamFreq", 120.0), ("kParamType", "kRoom")],
+)
+def test_reverb_out_of_range_values_rejected(init_data, key, bad_value):
+    spec = PresetSpec(
+        name="X", description="", fx_chain=[FxUnitSpec(type="FXReverb", params={key: bad_value})]
+    )
+    with pytest.raises(ParamValidationError):
+        apply_spec(init_data, spec)
+
+
 @pytest.mark.parametrize(
     ("fx_type", "extra_params"),
     [
