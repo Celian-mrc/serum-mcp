@@ -526,14 +526,18 @@ class OscillatorSpec(BaseModel):
         "oscillator itself, backed by RoutingSlot{index} (see "
         "docs/PARAMETER_SCHEMA.md §5 item 11 -- distinct from FilterSpec.output_routing, "
         "which is each FILTER's own output routing, not an oscillator's input routing). "
-        "'filter' (Serum's real default when left unset) sends it through the enabled "
-        "VoiceFilter(s) normally -- see filter_balance when both filters are in use. "
+        "'filter' sends it through the enabled VoiceFilter(s) normally -- see "
+        "filter_balance when both filters are in use. "
         "'master' bypasses both filters straight to the main output -- useful to keep a "
         "bright/transient layer (a noise click, a sub) out of a resonant/saturating "
         "filter chain shaping the rest of the stack. 'direct' bypasses filters AND the "
         "FX bus system entirely. 'none' sends to neither filter nor master by default. "
-        "Leave unset unless deliberately routing a specific oscillator around the filter "
-        "stage.",
+        "Left unset, Osc A/B/C and Noise (index 0-3) go through the filter and the Sub "
+        "(index 4) goes straight to the main output, so the filter can't remove the low "
+        "end; set the Sub to 'filter' to have it filtered too. (In a raw preset file an "
+        "absent value means 'filter' for Osc A only and 'master' for every other slot; "
+        "'filter' is written out for new B/C/Noise layers.) When editing, an oscillator "
+        "that is already on keeps its current path while this is unset.",
     )
     filter_balance: float | None = Field(
         None,

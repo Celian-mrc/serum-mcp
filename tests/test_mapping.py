@@ -1110,10 +1110,10 @@ def test_filter_output_routing_both_series_rejected(init_data):
 
 
 def test_oscillator_filter_routing_unset_writes_no_routing_slot(init_data):
-    """OscillatorSpec.filter_routing/filter_balance=None (the default) must
-    not touch RoutingSlot0-4 at all -- Serum's real default (through the
-    filters) is reached by absence, matching the real Dreams/Beyond
-    recreations' own RoutingSlot0 ('default')."""
+    """Osc A with filter_routing/filter_balance=None (the default) must not
+    touch RoutingSlot0 at all -- its real default (through the filters) is
+    reached by absence, matching the real Dreams/Beyond recreations' own
+    RoutingSlot0 ('default')."""
     spec = PresetSpec(name="X", description="", oscillators=[OscillatorSpec(enabled=True)])
     data = apply_spec(init_data, spec)
 
@@ -1122,6 +1122,72 @@ def test_oscillator_filter_routing_unset_writes_no_routing_slot(init_data):
     extracted = extract_spec(data)
     assert extracted.oscillators[0].filter_routing is None
     assert extracted.oscillators[0].filter_balance is None
+
+
+def test_layered_oscillators_go_through_the_filter_by_default(init_data):
+    """Absence means "through the filters" for Osc A only: on slots 1-4 it
+    means "straight to the main output" (626 Factory presets never write
+    Filter on slot 0 nor Master on slots 1-4, and rendering each slot alone
+    agrees). So Filter has to be written for Osc B, Osc C and Noise, or
+    those layers keep all their highs whatever the filter does. The Sub
+    stays on Serum's default, which keeps the low end out of the filter."""
+    oscillators = [OscillatorSpec(enabled=True) for _ in range(5)]
+    oscillators[2].filter_balance = 40.0
+    data = apply_spec(init_data, PresetSpec(name="X", description="", oscillators=oscillators))
+
+    assert data["RoutingSlot0"]["plainParams"] == "default"
+    assert data["RoutingSlot1"]["plainParams"] == {"kParamRoutingDest": "kRoutingDestFilter"}
+    assert data["RoutingSlot2"]["plainParams"] == {
+        "kParamRoutingDest": "kRoutingDestFilter",
+        "kParamFilterBalance": 40.0,
+    }
+    assert data["RoutingSlot3"]["plainParams"] == {"kParamRoutingDest": "kRoutingDestFilter"}
+    assert data["RoutingSlot4"]["plainParams"] == "default"
+
+    extracted = extract_spec(data)
+    assert [osc.filter_routing for osc in extracted.oscillators] == [
+        None,
+        "filter",
+        "filter",
+        "filter",
+        "master",
+    ]
+
+
+def test_disabled_oscillator_writes_no_routing_slot(init_data):
+    oscillators = [OscillatorSpec(enabled=i == 0) for i in range(5)]
+    data = apply_spec(init_data, PresetSpec(name="X", description="", oscillators=oscillators))
+
+    assert all(data[f"RoutingSlot{i}"]["plainParams"] == "default" for i in range(5))
+    assert all(osc.filter_routing is None for osc in extract_spec(data).oscillators)
+
+
+@pytest.mark.parametrize("routing", [None, "master"])
+def test_editing_keeps_the_path_of_an_oscillator_already_on(init_data, routing):
+    """An existing preset whose Osc B bypasses the filters (absent slot) must
+    not be rerouted by an edit that is about something else."""
+    base = copy.deepcopy(init_data)
+    base["Oscillator1"]["plainParams"] = {"kParamEnable": 1.0, "kParamVolume": 0.5}
+    oscillators = extract_spec(base).oscillators
+    assert oscillators[1].filter_routing == "master"
+    oscillators[1].filter_routing = routing
+    oscillators[1].volume = 0.3
+    spec = PresetSpec(name="X", description="", oscillators=oscillators)
+    data = apply_spec(base, spec, only_changes=True)
+
+    assert data["Oscillator1"]["plainParams"]["kParamVolume"] == 0.3
+    assert data["RoutingSlot1"]["plainParams"] == "default"
+
+
+def test_editing_can_send_an_existing_layer_through_the_filter(init_data):
+    base = copy.deepcopy(init_data)
+    base["Oscillator1"]["plainParams"] = {"kParamEnable": 1.0}
+    oscillators = extract_spec(base).oscillators
+    oscillators[1].filter_routing = "filter"
+    spec = PresetSpec(name="X", description="", oscillators=oscillators)
+    data = apply_spec(base, spec, only_changes=True)
+
+    assert data["RoutingSlot1"]["plainParams"] == {"kParamRoutingDest": "kRoutingDestFilter"}
 
 
 def test_oscillator_filter_routing_and_balance_round_trip(init_data):

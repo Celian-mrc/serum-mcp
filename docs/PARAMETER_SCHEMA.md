@@ -1243,12 +1243,24 @@ directly rather than trusting the extracted `PresetSpec` was complete:
     `"filter"` (default when unset, normal path through the enabled
     VoiceFilter(s)), `"master"` (bypasses both filters straight to the main
     output), `"direct"` (bypasses filters AND the FX bus system), or
-    `"none"`. `filter_balance` (0-100) sets `kParamFilterBalance` when both
+    `"none"`. **CORRECTED 2026-12-29: the absent-state default is
+    `kRoutingDestFilter` for Osc A only. On slots 1-4 (Osc B, Osc C, Noise,
+    Sub) absence means `kRoutingDestMaster`, i.e. the oscillator bypasses the
+    filters.** Two independent proofs: across the 626 Factory presets, slot 0
+    writes `Master` when it differs and never `Filter`, while slots 1-4 write
+    `Filter` (339 times on slot 1 alone) and never `Master` -- Serum omits
+    defaults; and rendering each slot alone through a closed filter with the
+    value absent, `Filter` and `Master` matches that exactly. Layers
+    generated before this fix with the field unset were therefore never
+    filtered. `apply_spec` now writes `Filter` for a newly enabled Osc
+    B/C/Noise whose routing is unset, leaves the Sub on Serum's default
+    (straight to the main output), and never reroutes an oscillator that was
+    already on in an edited preset; `extract_spec` reports an active slot 1-4
+    with no value as `"master"`.
+    `filter_balance` (0-100) sets `kParamFilterBalance` when both
     filters are in use and this oscillator routes through them; exact scale
     still not independently confirmed (see item 11), only that a real
-    Dreams route used 100.0 while visually routed toward Filter 2. Left
-    unset, nothing is written, matching the real absent-state default
-    (`kRoutingDestFilter`) rather than writing it explicitly. Verified by
+    Dreams route used 100.0 while visually routed toward Filter 2. Verified by
     extracting both fields back out of the real one-off `RoutingSlot0-4`
     patches made recreating Dreams (`RoutingSlot2`:
     `kParamFilterBalance=100.0` + `kParamRoutingDest='kRoutingDestFilter'`
@@ -1664,10 +1676,10 @@ improve generation quality if resolved:
    recreations) — but `serum2-preset-loader`'s VST3 state-injection path
    apparently does NOT resolve it the same way, and the noise bypassed the
    filter entirely. Explicitly setting `filter_routing='filter'` fixed it.
-   **This is a limitation of the state-injection test method, not a new
-   finding about real Serum's preset-loading behavior** — don't let it
-   contradict the already-confirmed absence convention documented
-   elsewhere in this file. Any future audio-pipeline experiment involving
+   **CORRECTED 2026-12-29: this was NOT a limitation of the test method.**
+   The noise sits in slot 3, where absence really means "bypass the filters"
+   in Serum itself; only Osc A defaults to the filter (see §5 item 17 for
+   the evidence). Any future audio-pipeline experiment involving
    a filter MUST set `filter_routing`/`output_routing` explicitly on the
    oscillators/filters under test, or risk silently testing a bypassed
    signal path.

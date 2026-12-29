@@ -4930,10 +4930,11 @@ del _i, _suffix
 # cascaded into the other filter). Genuine absence (both untouched) is the
 # overwhelmingly common real state (450-770 of ~900 samples per slot,
 # see the round-3 survey in REAL_SERUM_TESTING.md) and resolves to
-# kRoutingDestFilter for oscillators, kRoutingDestMaster for filters --
-# NOT the same default across the two families. Not wired into PresetSpec
-# at all -- every use so far has been a one-off raw-CBOR patch reproducing
-# a real preset's exact values.
+# kRoutingDestFilter for Osc A (slot 0) ONLY, kRoutingDestMaster for the
+# other oscillators (slots 1-4) and for filters. Confirmed 2026-12-29 two
+# ways: 626 Factory presets never write "Filter" on slot 0 nor "Master" on
+# slots 1-4 (Serum omits defaults), and rendering each slot alone with the
+# value absent matches exactly those explicit values.
 ROUTING_SLOT_PARAMS: dict[str, ParamDef] = {
     "kParamRoutingDest": ParamDef(
         "kParamRoutingDest",
@@ -4946,7 +4947,9 @@ ROUTING_SLOT_PARAMS: dict[str, ParamDef] = {
             "kRoutingDestNone",
         ),
         confidence="observed",
-        notes="Ordinal values confirmed via VST3 binary string dump: kRoutingDestFilter=0, "
+        notes="The recorded default holds for Osc A (slot 0) only; absent means "
+        "kRoutingDestMaster on slots 1-6. "
+        "Ordinal values confirmed via VST3 binary string dump: kRoutingDestFilter=0, "
         "kRoutingDestMaster=1, kRoutingDestDirect=2, kRoutingDestNone=3. For an "
         "oscillator: Filter=normal (goes through VoiceFilter0/1, see kParamFilterBalance), "
         "Master=bypasses filters straight to the main output, Direct=bypasses filters AND "

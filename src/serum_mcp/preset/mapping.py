@@ -24,7 +24,7 @@ from serum_mcp.generation.spec import (
 )
 
 from . import sample_library, schema, wavetable
-from .introspect import extract_spec
+from .introspect import extract_spec, is_oscillator_enabled
 from .validator import validate_params
 
 _CUSTOM_WAVETABLE_SUBDIR = ("User", "serum-mcp")
@@ -944,6 +944,12 @@ def _free_modslot_indices(data: dict[str, Any], count: int) -> list[int]:
     return free[:count]
 
 
+# Osc B, Osc C and Noise: sent through the filters unless the spec says
+# otherwise. The Sub (4) keeps Serum's own default, straight to the main
+# output, so a closed or high-pass filter can't remove the low end.
+_LAYER_SLOTS_FILTERED_BY_DEFAULT = (1, 2, 3)
+
+
 def apply_spec(
     base_data: dict[str, Any],
     spec: PresetSpec,
@@ -1348,8 +1354,20 @@ def _merge_spec(
             validate_params(f"SubOsc{i}", sub_params, schema.SUBOSC_PARAMS, allow_unknown=True)
         validate_params(f"Oscillator{i}", osc_params, schema.OSCILLATOR_PARAMS, allow_unknown=True)
 
+        filter_routing = osc.filter_routing
         if (
-            osc.filter_routing is not None
+            filter_routing is None
+            and osc.enabled
+            and i in _LAYER_SLOTS_FILTERED_BY_DEFAULT
+            and not is_oscillator_enabled(base_data, i)
+        ):
+            # Only Osc A goes through the filters when its slot says nothing;
+            # every other slot then bypasses them (rendered 2026-12-29, see
+            # docs/PARAMETER_SCHEMA.md §5 item 17). An oscillator that was
+            # already on in the edited preset keeps the path it has.
+            filter_routing = "filter"
+        if (
+            filter_routing is not None
             or osc.filter_balance is not None
             or osc.fx_bus1_send is not None
             or osc.fx_bus2_send is not None
@@ -1357,17 +1375,17 @@ def _merge_spec(
             # RoutingSlot0-4 -- this oscillator's own INPUT routing choice
             # (distinct from RoutingSlot5/6, each filter's OWN output
             # routing, see FilterSpec.output_routing below). Only written
-            # when explicitly requested; leaving all fields unset matches
-            # Serum's real default (through the filters, kRoutingDestFilter,
-            # no aux sends) without writing anything.
+            # when requested or defaulted above; otherwise the slot stays
+            # absent, which means the filters for Osc A and the main output
+            # for the Sub, with no aux sends.
             routing_params: dict[str, Any] = {}
-            if osc.filter_routing is not None:
+            if filter_routing is not None:
                 routing_params["kParamRoutingDest"] = {
                     "filter": "kRoutingDestFilter",
                     "master": "kRoutingDestMaster",
                     "direct": "kRoutingDestDirect",
                     "none": "kRoutingDestNone",
-                }[osc.filter_routing]
+                }[filter_routing]
             if osc.filter_balance is not None:
                 routing_params["kParamFilterBalance"] = osc.filter_balance
             if osc.fx_bus1_send is not None:

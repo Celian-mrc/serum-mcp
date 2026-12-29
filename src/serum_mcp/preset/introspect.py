@@ -151,6 +151,15 @@ def _infer_arp_pattern(clip: Any) -> tuple[list[ArpPatternNoteSpec], float] | No
     return notes, step_beats
 
 
+def is_oscillator_enabled(data: dict[str, Any], index: int) -> bool:
+    """Whether oscillator slot ``index`` is on. When the key is absent only
+    Osc A (index 0) is: schema.OSCILLATOR_PARAMS records the common case
+    (off), and the per-slot exception lives here."""
+    pp = (data.get(f"Oscillator{index}", {}) or {}).get("plainParams")
+    enabled = pp.get("kParamEnable") if isinstance(pp, dict) else None
+    return index == 0 if enabled is None else bool(enabled)
+
+
 def extract_spec(data: dict[str, Any]) -> PresetSpec:
     """Best-effort reconstruction of a :class:`PresetSpec` from raw preset data."""
     _reverse_sub_shapes = {v: k for k, v in schema.SIMPLE_SUB_SHAPES.items()}
@@ -159,16 +168,10 @@ def extract_spec(data: dict[str, Any]) -> PresetSpec:
     for i in range(5):
         container = data.get(f"Oscillator{i}", {}) or {}
         pp = container.get("plainParams")
-        # kParamEnable's default is slot-dependent: only Osc A (index 0)
-        # defaults to on. schema.OSCILLATOR_PARAMS records the common case
-        # (off); override for slot 0 explicitly rather than baking a
-        # per-index default into the shared schema table.
-        enabled = pp.get("kParamEnable") if isinstance(pp, dict) else None
-        if enabled is None:
-            enabled = i == 0
+        enabled = is_oscillator_enabled(data, i)
 
         kwargs: dict[str, Any] = dict(
-            enabled=bool(enabled),
+            enabled=enabled,
             octave=_resolve(pp, "kParamOctave", schema.OSCILLATOR_PARAMS),
             semitone=_resolve(pp, "kParamPitch", schema.OSCILLATOR_PARAMS),
             fine=_resolve(pp, "kParamFine", schema.OSCILLATOR_PARAMS),
@@ -387,18 +390,22 @@ def extract_spec(data: dict[str, Any]) -> PresetSpec:
             kwargs["sub_shape"] = _reverse_sub_shapes.get(raw_shape, raw_shape)
 
         # RoutingSlot0-4 -- this oscillator's own input routing choice (see
-        # OscillatorSpec.filter_routing / mapping.apply_spec). Only extracted
-        # when explicitly set; absence (Serum's real default, meaning routed
-        # through the filters) round-trips as None.
+        # OscillatorSpec.filter_routing / mapping.apply_spec). An absent
+        # destination means the filters for Osc A (reported as None) but the
+        # main output for every other slot, so an active one is reported as
+        # what it really does.
         osc_routing_pp = (data.get(f"RoutingSlot{i}", {}) or {}).get("plainParams")
+        if i > 0 and enabled:
+            kwargs["filter_routing"] = "master"
         if isinstance(osc_routing_pp, dict):
             raw_osc_routing_dest = osc_routing_pp.get("kParamRoutingDest")
-            kwargs["filter_routing"] = {
-                "kRoutingDestFilter": "filter",
-                "kRoutingDestMaster": "master",
-                "kRoutingDestDirect": "direct",
-                "kRoutingDestNone": "none",
-            }.get(raw_osc_routing_dest)
+            if raw_osc_routing_dest is not None:
+                kwargs["filter_routing"] = {
+                    "kRoutingDestFilter": "filter",
+                    "kRoutingDestMaster": "master",
+                    "kRoutingDestDirect": "direct",
+                    "kRoutingDestNone": "none",
+                }.get(raw_osc_routing_dest)
             if "kParamFilterBalance" in osc_routing_pp:
                 kwargs["filter_balance"] = osc_routing_pp["kParamFilterBalance"]
             if "kParamFXBus1Level" in osc_routing_pp:
